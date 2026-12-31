@@ -43,14 +43,20 @@ MISLABELED = [("INTERMOUNTAIN","ADELANTO",500.0)]
 """Ends and voltage (kV) of DC lines that the catalog marks as AC"""
 
 DC_LINES = {
-    "PACIFIC DC INTERTIE":("CELILO","SYLMAR WEST",3100.0),
-    "INTERMOUNTAIN DC LINE":("INTERMOUNTAIN","ADELANTO",1800.0),
+    "PACIFIC DC INTERTIE":("CELILO","SYLMAR WEST",3220.0,3100.0),
+    "INTERMOUNTAIN DC LINE":("INTERMOUNTAIN","ADELANTO",2400.0,1400.0),
 }
 """DC lines modeled as transfers: sending and receiving substation, and the most
-they carry (MW, ASSUMPTION). The Pacific DC Intertie has its path rating. The
-Intermountain line, rated 2,400 MW, has the capacity of the plant it serves. The
+they carry forward and in reverse (MW, the ratings of WECC paths 65 and 27). The
 catalog ends the Pacific line at Sylmar East, 0.8 km from Sylmar West, where its
 only line could not carry it."""
+
+DC_TRANSFERS = {
+    (2025,8):{"PACIFIC DC INTERTIE":3065.0,"INTERMOUNTAIN DC LINE":2400.0},
+}
+"""Transfer on each DC line (MW, positive from the sending substation) by year and
+month, from `wecc.model.optimize` at the hour of highest load. A month that is not
+here is calculated when it is needed."""
 
 def relabel(county:pd.DataFrame) -> pd.DataFrame:
     """County table with the labels that `east.network` selects by

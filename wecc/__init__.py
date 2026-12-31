@@ -7,8 +7,9 @@ Syntax
     wecc weather STATE YEAR [-r|--refresh] [-q|--quiet]
     wecc loads STATE YEAR [-r|--refresh] [-q|--quiet]
     wecc build [-t TIME] [-o FOLDER]
-    wecc arras -m MONTH [-r ROOT] [-n NAME] [-k KV] [--share SHARE] [--storage]
-               [--overwrite]
+    wecc opf [-y YEAR] [-m MONTH]
+    wecc arras [-y YEAR] [-m MONTH] [-r ROOT] [-n NAME] [-k KV] [--share SHARE]
+               [--storage] [--overwrite]
 
 Positional arguments
 --------------------
@@ -26,10 +27,13 @@ Positional arguments
       and the hourly load estimate `Estimate_YEAR.csv.gz` of each WECC county
       (see `wecc.loads`)
 
-    - `build`: build the transmission network model for an hour of 2018, print
+    - `build`: build the transmission network model for an hour, print
       its summary, and write its files (see `wecc.model`)
 
-    - `arras`: save a month of 2018 as an Arras Energy project, for CVXOPF and
+    - `opf`: run an AC optimal power flow at the hour of highest load of a month, and
+      print the flow of the DC lines (see `wecc.model.optimize`)
+
+    - `arras`: save a month as an Arras Energy project, for CVXOPF and
       QSTS, and print its path (see `wecc.arras`)
 
 Optional arguments
@@ -41,11 +45,11 @@ Optional arguments
 
   - `-k|--kv`: lowest voltage of the Arras project, in kV (default 230)
 
-  - `-m|--month`: month of 2018, 1 to 12 (required by `arras`)
+  - `-m|--month`: month, 1 to 12 (default 8)
 
-  - `-n|--name`: name of the Arras project (default `wecc_2018_MM`)
+  - `-n|--name`: name of the Arras project (default `wecc_YYYY_MM`)
 
-  - `-o|--output`: output folder of `build` (default `wecc_2018`)
+  - `-o|--output`: output folder of `build` (default `wecc_model`)
 
   - `--overwrite`: replace the models and data of an existing Arras project
 
@@ -56,8 +60,10 @@ Optional arguments
 
   - `--storage`: put storage in service in the CVXOPF model
 
-  - `-t|--time`: UTC hour of 2018 for `build` (default is the hour of the highest
-    load)
+  - `-t|--time`: UTC hour for `build` (default is the hour of the highest load of August
+    2025)
+
+  - `-y|--year`: year, 2019 or later (default 2025)
 
   - `--version`: show the package version and exit
 
@@ -75,7 +81,7 @@ imports `east` for all that does not depend on the region. How it was made is
 described in
 [`wecc/README.md`](https://github.com/eudoxys/wecc/blob/main/wecc/README.md).
 
-Given an hour of 2018, `wecc.model.Model` returns a network with an AC power flow
+Given an hour from 2019 on, `wecc.model.Model` returns a network with an AC power flow
 solution that is expected to satisfy:
 
   1. **Nodes.** Every node is a substation of the power line catalog, or a tap
@@ -98,16 +104,17 @@ What is not promised
   - Impedances, ratings, transformers, costs, power factors, and MVAr limits
     are typical values. The catalogs do not have them.
 
-  - The transfers on the DC lines are assumed, not measured.
+  - The transfers on the DC lines are optimal at the hour of highest load of the
+    month, not measured.
 
   - Shunts are sized by the model so that voltages hold. They are not a record
     of installed equipment, and they fit the hour they were sized for.
 
   - Some branches exceed their assumed rating (see `Model.summary`), most of all
-    near Los Angeles and El Paso at the highest load.
+    at the highest load.
 
   - The dispatch is not historical. Wind, solar, and hydro plants have their
-    2018 output available, and all other plants are always available.
+    measured output available, and all other plants are always available.
 
   - Canada, Mexico, and the ties to them, to the Eastern Interconnection, and to
     ERCOT are not included.
@@ -117,7 +124,7 @@ Data
 
 `Model.write` writes these files:
 
-  - `wecc_2018.py`: PYPOWER case with the solved operating point. Units that are
+  - `wecc_YYYY_MM.py`: PYPOWER case with the solved operating point. Units that are
     off have status 0.
 
   - `buses.csv`, `branches.csv`, `generators.csv`: see `wecc.model.Model`
@@ -129,10 +136,14 @@ Units are in the column names. Impedances are per unit on a 100 MVA base.
 ```mermaid
 flowchart LR
     lines[(powerlines)] --> network
-    plants[(powerplants)] --> assemble
-    f923[(EIA Forms 923 and 930)] --> assemble
+    plants[(EIA Form 860M)] --> assemble
+    f923[(EIA Forms 923 and 930)] --> Model
     network --> assemble
     loads --> demand --> assemble
+    f930[(EIA Forms 930 and 861)] --> demand
+    assemble --> opf[AC OPF] --> dc[DC line flows]
+    dc --> Model
+    dc --> arras
     assemble --> Model --> case[PYPOWER case and tables]
     assemble --> arras[Arras project of a month]
 ```

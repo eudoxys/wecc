@@ -4,12 +4,19 @@ Examples
 --------
 
     from wecc import Model
-    model = Model()
+    model = Model("2025-08-22 00:00")
     print(model.summary())
-    model.write("wecc_2018")
+    model.write("peak")
 
-The first run downloads the catalogs and the county loads. After that a build
-takes about half a minute.
+The first run downloads the catalogs, the county loads, and the EIA forms. After
+that a build takes about a minute.
+
+DC lines
+--------
+
+`optimize` runs an AC optimal power flow of the full network (see `wecc.opf`) at the
+hour of highest load of a month. The flow that it gives each DC line is used for
+every hour of the month.
 """
 
 import logging
@@ -18,20 +25,23 @@ import os
 import numpy as np
 import pandas as pd
 
-from eia import Form923
-
 from east import arras,attach,powerflow
 from east.case import write_case
 from east.demand import counties
 from east.dispatch import dispatch_with_losses
 from east.network import split_voltages
 
-from wecc.demand import YEAR,demand,region
-from wecc.network import DC_LINES,network
+from wecc import opf
+from wecc.demand import MONTH,YEAR,demand,hours,region
+from wecc.network import DC_LINES,DC_TRANSFERS,network
+from wecc.plants import inventory
 
 GEOTHERMAL = 5.0
 """Marginal cost of geothermal plants in $/MWh (ASSUMPTION, typical value).
 `east` has no geothermal plants, and would put them in `other` at $60/MWh."""
+
+FACTOR = 0.98
+"""Load power factor (ASSUMPTION)"""
 
 DC = "DC line"
 """Technology of the receiving end of a DC line"""
@@ -40,9 +50,13 @@ DC = "DC line"
 attach.COST.setdefault("geothermal",GEOTHERMAL)
 attach.COST.setdefault(DC,0.0)
 
+MUST_RUN = -20000.0
+"""Cost ($/MWh) of the receiving end of a DC line in the dispatch, so low that it
+always delivers what the line takes at the other end"""
+
 NOTE = """WECC model (https://www.eudoxys.com/wecc) at {time}.
-Loads: eudoxys/loads 2018. Generation: least-cost DC dispatch, with losses
-shared among running units. Line, transformer, cost, and power factor data are
+Loads: eudoxys/loads profiles, scaled to the demand on EIA Form 930. Generation:
+least-cost DC dispatch, with losses shared among running units. Line, transformer, cost, and power factor data are
 typical values. Shunts (Bs) are sized by the model, not taken from a catalog.
 DC lines are a load at one end and a generator at the other."""
 
@@ -53,50 +67,44 @@ def geothermal(gens:pd.DataFrame) -> pd.DataFrame:
     hot = gens.PRIM_FUEL=="GEO"
     return gens.assign(group=gens.group.where(~hot,"geothermal"),cost=gens.cost.where(~hot,attach.COST["geothermal"]))
 
-def in_service(plants:pd.DataFrame) -> pd.DataFrame:
-    """Mark the plants that generated in 2018 as operating
-
-    The plant catalog is of 2022, and the loads are of 2018. Plants that EIA Form
-    923 shows generating in 2018 are in service whatever the catalog says, e.g.,
-    Navajo (2,250 MW), which has since retired.
-    """
-    data = Form923(YEAR,by="plant",increments=False).reset_index()
-    energy = data.groupby(data.plant.astype(int)).gen_mwh.sum()
-    ran = pd.to_numeric(plants.PLANT_CODE,errors="coerce").isin(energy.index[energy > 0])
-    return plants.assign(STATUS=plants.STATUS.where(~ran | plants.STATUS.isin(attach.IN_SERVICE),"OP"))
-
-def assemble() -> dict:
-    """Network, plants, county loads, and load shares, before any solution
+def assemble(year:int=YEAR,month:int=MONTH) -> dict:
+    """Network, plants, county loads, and load shares of a month, before any solution
 
     Returns
     -------
 
       - `dict`: `nodes`, `buses`, `branches`, `generators` (each with its
-        `bus`), `shares` (of county loads at buses), and `hourly` (2018 load of
-        each county, MW). DC lines are not included (see `add_dc_lines`).
+        `bus`), `shares` (of county loads at buses), and `hourly` (load of each
+        county in the month, MW). DC lines are not included (see `add_dc_lines`).
     """
-    nodes,lines,plants = network(counties())
+    hourly = demand(year,month)
+    nodes,lines,known = network(counties())
     buses,branches = split_voltages(nodes,lines)
-    gens = geothermal(attach.generators(in_service(plants),nodes))
+    gens = geothermal(attach.generators(inventory(year,month,known),nodes))
     gens = attach.to_voltage(gens,buses).reset_index(drop=True)
-    hourly = demand()
     shares = attach.load_shares(buses,region(),hourly.max())
     return {"nodes":nodes,"buses":buses,"branches":branches,"generators":gens,"shares":shares,"hourly":hourly}
 
-def add_dc_lines(parts:dict,month:int) -> dict:
-    """Add the DC lines of `wecc.network.DC_LINES` as transfers
+def dc_table(buses:pd.DataFrame) -> pd.DataFrame:
+    """Buses at the ends of the DC lines, and their limits (MW), by name"""
+    def bus(name):
+        return buses.line_MVA[buses.name==name].idxmax()
+    return pd.DataFrame([(bus(a),bus(b),-back,most) for a,b,most,back in DC_LINES.values()],
+        index=list(DC_LINES),columns=["from_bus","to_bus","min_MW","max_MW"])
 
-    A DC line is a load at its sending end and a plant of the same size, with no
-    cost, at its receiving end. In every hour of a month it carries its largest
-    transfer times the ratio of the highest load of the month to that of the
-    year (ASSUMPTION). It has no losses.
+def add_dc_lines(parts:dict,transfers:dict) -> dict:
+    """Add the DC lines as fixed transfers
+
+    A DC line is a load where it takes power, and a plant of the same size, with no
+    cost, where it delivers power. It has no losses.
 
     Arguments
     ---------
 
       - `parts`: the result of `assemble`, which is not changed
 
-      - `month`: month of 2018
+      - `transfers`: MW on each line of `wecc.network.DC_LINES`, negative if
+        power goes from the receiving to the sending substation
 
     Returns
     -------
@@ -105,45 +113,112 @@ def add_dc_lines(parts:dict,month:int) -> dict:
         column in `hourly` for each DC line. The name of the line is in place of
         the FIPS code.
     """
-    buses,hourly = parts["buses"],parts["hourly"]
-    total = hourly.sum(axis=1)
-    factor = total[total.index.month==month].max()/total.max()
-    def bus(name):
-        return buses.line_MVA[buses.name==name].idxmax()
-    plants,shares,loads = [],[],{}
-    for name,(sending,receiving,most) in DC_LINES.items():
-        end = bus(receiving)
-        at = buses.loc[end]
+    buses = parts["buses"]
+    ends = dc_table(buses)
+    plants,shares = [],[]
+    for name,mw in transfers.items():
+        source,sink = ends.from_bus[name],ends.to_bus[name]
+        if mw < 0:
+            source,sink = sink,source
+        at = buses.loc[sink]
         plants.append({"NAME":name,"TYPE":"DC LINE","STATE":at.ST,"STATUS":"OP","PRIM_FUEL":"","group":DC,"cost":0.0,
-            "Pmax_MW":most*factor,"CAP_FACTOR":1.0,"bus":end,"node":at.node,"bus_how":"DC line","bus_km":0.0,
+            "Pmax_MW":abs(mw),"CAP_FACTOR":1.0,"bus":sink,"node":at.node,"bus_how":"DC line","bus_km":0.0,
             "LATITUDE":at.lat,"LONGITUDE":at.lon,"fips":at.fips})
-        shares.append({"bus":bus(sending),"fips":name,"share":1.0,"how":"DC line"})
-        loads[name] = most*factor
+        shares.append({"bus":source,"fips":name,"share":1.0,"how":"DC line"})
     return parts|{
         "generators":pd.concat([parts["generators"],pd.DataFrame(plants)],ignore_index=True),
         "shares":pd.concat([parts["shares"],pd.DataFrame(shares)],ignore_index=True),
-        "hourly":hourly.assign(**loads),
+        "hourly":parts["hourly"].assign(**{k:abs(v) for k,v in transfers.items()}),
         }
 
 def available(gens:pd.DataFrame,time:pd.Timestamp) -> np.ndarray:
-    """Capacity of each plant (MW) that can run in an hour of 2018
+    """Capacity of each plant (MW) that can run in an hour
 
-    Wind, solar, and hydro plants have what they generated in 2018: the EIA Form 923
+    Wind, solar, and hydro plants have what they generated: the EIA Form 923
     energy of the month with the hourly shape of Form 930 (see
     `east.arras.renewable`). Storage, pumped storage included, has none. All
     other plants have their full capacity.
-
-    `east.model.Model` uses the average output of the year instead. In WECC that
-    leaves less capacity than load at the peak (146 GW for 148 GW).
     """
-    times = arras.hours(time.month)
+    times = hours(time.year,time.month)
     tech = arras.technology(gens)
     output,_ = arras.renewable(gens,times)
     ready = np.where(tech.isin(arras.RENEWABLE),output[times.get_loc(time)],gens.Pmax_MW)
     return np.where(tech.isin(arras.STORAGE),0.0,ready)
 
+def bus_load(parts:dict,time:pd.Timestamp) -> tuple[np.ndarray,np.ndarray]:
+    """County load, and power sent on DC lines, at each bus in an hour (MW)"""
+    shares = parts["shares"]
+    load = shares.fips.map(parts["hourly"].loc[time])*shares.share
+    dc = shares.fips.isin(DC_LINES)
+    return tuple(load[x].groupby(shares.bus[x]).sum().reindex(parts["buses"].index).fillna(0).to_numpy(copy=True)
+        for x in (~dc,dc))
+
+def operate(parts:dict,time:pd.Timestamp) -> tuple[dict,float,np.ndarray]:
+    """Dispatch the plants of an hour, size the shunts, and solve the AC power flow
+
+    Returns
+    -------
+
+      - `tuple`: the result of `east.powerflow.compensate`, the load not served
+        (MW), and what each plant could generate (MW)
+    """
+    buses,branches,gens = parts["buses"],parts["branches"],parts["generators"]
+    load = sum(bus_load(parts,time))
+    ready = available(gens,time)
+    offers = gens.assign(cost=gens.cost.where(gens.group!=DC,MUST_RUN))
+    theta,_,pg,shed,_ = dispatch_with_losses(buses,branches,offers,load,ready)
+    _logger.debug(f"dispatch done, {shed=:.2f} MW")
+    slack = int(np.bincount(gens.bus.values-1,pg).argmax()) # the bus with the most generation
+    return powerflow.compensate(buses,branches,gens,load,pg,ready,theta-theta[slack],slack,factor=FACTOR),shed,ready
+
+def optimize(parts:dict,time:pd.Timestamp=None,start:float=0.5,**options) -> dict:
+    """AC optimal power flow of an hour, which decides the flow of the DC lines
+
+    Arguments
+    ---------
+
+      - `parts`: the result of `assemble`
+
+      - `time`: hour of the month (default is that of the highest load)
+
+      - `start`: DC flow at the starting point, as a fraction of the limit. The
+        shunts are sized there.
+
+      - `options`: `overload` and `options` of `wecc.opf.solve`
+
+    Returns
+    -------
+
+      - `dict`: the result of `wecc.opf.solve`, with `time`, `ready`, and
+        `shunt_MVAr`
+    """
+    time = parts["hourly"].sum(axis=1).idxmax() if time is None else time
+    ends = dc_table(parts["buses"])
+    ends["MW"] = start*ends.max_MW
+    first = add_dc_lines(parts,ends.MW.to_dict())
+    result,shed,ready = operate(first,time)
+    if shed > 1:
+        _logger.warning(f"the starting point does not serve {shed:.0f} MW of load")
+    count = len(parts["generators"])
+    load,_ = bus_load(first,time)
+    buses = parts["buses"].assign(load_MW=load,load_MVAr=load*np.tan(np.arccos(FACTOR)),shunt_MVAr=result["shunt"],
+        Vm_pu=np.abs(result["V"]),Va_deg=np.degrees(np.angle(result["V"])))
+    out = opf.solve(buses,parts["branches"],parts["generators"].assign(Pg_MW=result["pg"][:count]),ends,
+        ready=ready[:count],**options)
+    return out|{"time":time,"ready":ready[:count],"shunt_MVAr":result["shunt"]}
+
+def dc_transfers(parts:dict) -> dict:
+    """Transfer on each DC line in the month of PARTS (MW)
+
+    It is that of `wecc.network.DC_TRANSFERS`, or the result of `optimize` at the
+    hour of highest load.
+    """
+    first = parts["hourly"].index[0]
+    known = DC_TRANSFERS.get((first.year,first.month))
+    return dict(known) if known else optimize(parts)["dc_MW"].round().to_dict()
+
 class Model:
-    """Solved model of the US part of WECC for one hour of 2018
+    """Solved model of the US part of WECC for one hour
 
     Attributes
     ----------
@@ -161,54 +236,40 @@ class Model:
 
       - `shares`: share of each county's load at each bus
     """
-    FACTOR = 0.98
-    """Load power factor (ASSUMPTION)"""
-
     def __init__(self,time:str=None):
         """Build and solve the model
 
         Arguments
         ---------
 
-          - `time`: UTC hour of 2018, e.g., `"2018-07-02 20:00"` (default is
-            the hour of the highest total load)
+          - `time`: UTC hour, e.g., `"2025-08-22 00:00"` (default is the hour of
+            the highest load of August 2025)
 
         Exceptions
         ----------
 
-          - `ValueError`: `time` is not an hour of 2018
+          - `ValueError`: `time` is not the start of an hour of 2019 or later
 
           - `RuntimeError`: the dispatch or the AC power flow has no solution
         """
-        parts = assemble()
-        total = parts["hourly"].sum(axis=1)
-        self.time = total.idxmax() if time is None else pd.Timestamp(time,tz="UTC")
-        if self.time not in total.index:
-            raise ValueError(f"{time=} is not an hour of 2018")
-        parts = add_dc_lines(parts,self.time.month)
-        self.buses,self.branches,self.generators = parts["buses"],parts["branches"],parts["generators"]
-        shares = parts["shares"]
-        load = shares.fips.map(parts["hourly"].loc[self.time])*shares.share
-        dc = shares.fips.isin(DC_LINES)
-        self.shares = shares[~dc]
-        self.load,self.sent = (load[x].groupby(shares.bus[x]).sum().reindex(self.buses.index).fillna(0).to_numpy(copy=True)
-            for x in (~dc,dc))
-        self._solve()
-
-    def _solve(self):
-        """Dispatch the plants, size the shunts, and solve the AC power flow"""
-        load = self.load+self.sent
-        ready = available(self.generators,self.time)
-        theta,_,pg,self.shed_MW,_ = dispatch_with_losses(self.buses,self.branches,self.generators,load,ready)
-        _logger.debug(f"dispatch done, shed={self.shed_MW:.2f} MW")
-        slack = int(np.bincount(self.generators.bus.values-1,pg).argmax()) # the bus with the most generation
-        self.result = r = powerflow.compensate(self.buses,self.branches,self.generators,load,pg,ready,
-            theta-theta[slack],slack,factor=self.FACTOR)
-        self.buses = self.buses.assign(load_MW=self.load,dc_MW=self.sent,shunt_MVAr=r["shunt"],
+        if time is None:
+            parts = assemble()
+            self.time = parts["hourly"].sum(axis=1).idxmax()
+        else:
+            self.time = pd.Timestamp(time,tz="UTC")
+            if self.time not in hours(self.time.year,self.time.month):
+                raise ValueError(f"{time=} is not the start of an hour")
+            parts = assemble(self.time.year,self.time.month)
+        parts = add_dc_lines(parts,dc_transfers(parts))
+        self.load,self.sent = bus_load(parts,self.time)
+        self.result,self.shed_MW,_ = operate(parts,self.time)
+        self.shares = parts["shares"][~parts["shares"].fips.isin(DC_LINES)]
+        r = self.result
+        self.buses = parts["buses"].assign(load_MW=self.load,dc_MW=self.sent,shunt_MVAr=r["shunt"],
             Vm_pu=np.abs(r["V"]),Va_deg=np.degrees(np.angle(r["V"])))
         mva = np.maximum(np.abs(r["s_from"]),np.abs(r["s_to"]))
-        self.branches = self.branches.assign(flow_MW=r["s_from"].real,loading=mva/self.branches.rate_MVA)
-        self.generators = self.generators.assign(Pg_MW=r["pg"])
+        self.branches = parts["branches"].assign(flow_MW=r["s_from"].real,loading=mva/parts["branches"].rate_MVA)
+        self.generators = parts["generators"].assign(Pg_MW=r["pg"])
 
     def summary(self) -> pd.Series:
         """Size and operating point of the model"""
@@ -221,10 +282,11 @@ class Model:
         return pd.concat([head,powerflow.summary(self.result,self.branches,self.load)])
 
     def write(self,folder:str):
-        """Write the PYPOWER case `wecc_2018.py` and the model tables to a folder"""
+        """Write the PYPOWER case `wecc_YYYY_MM.py` and the model tables to a folder"""
         os.makedirs(folder,exist_ok=True)
-        write_case(os.path.join(folder,"wecc_2018.py"),"wecc_2018",NOTE.format(time=self.time),self.buses,
-            self.branches,self.generators,self.load+self.sent,self.result,self.FACTOR)
+        stem = f"wecc_{self.time:%Y_%m}"
+        write_case(os.path.join(folder,f"{stem}.py"),stem,NOTE.format(time=self.time),self.buses,
+            self.branches,self.generators,self.load+self.sent,self.result,FACTOR)
         self.buses.round({"lat":5,"lon":5,"load_MW":4,"dc_MW":4,"Vm_pu":5,"Va_deg":4}).to_csv(os.path.join(folder,"buses.csv"))
         self.branches.round({"r_pu":8,"x_pu":8,"b_pu":8,"km":3,"flow_MW":2,"loading":3}).to_csv(
             os.path.join(folder,"branches.csv"),index=False)

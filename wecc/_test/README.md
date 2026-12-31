@@ -53,11 +53,12 @@ in about 30 seconds:
 test_model.py
 -------------
 
-Fast, self-contained checks of `wecc.network`, `wecc.demand`, `wecc.model`, and
-`wecc build`, on a made-up ring of the four substations at the ends of the DC
+Fast, self-contained checks of `wecc.network`, `wecc.demand`, `wecc.plants`,
+`wecc.model`, `wecc.opf`, `wecc build`, and `wecc opf`, on a made-up ring of the four substations at the ends of the DC
 lines: labels, unnamed substations, the mislabeled DC line, geothermal plants,
-plants in service, the balance of DC lines, the solution at the peak, the files
-written, and the cache of the loads. No network; runs in a few seconds:
+plants in service, the balance of DC lines, the AC optimal power flow, the
+solution at the peak, the files written, and the loads (weekdays, fit to balancing
+authorities, bad readings, and cache). No network; runs in a few seconds:
 
 	pytest wecc/_test/test_model.py
 

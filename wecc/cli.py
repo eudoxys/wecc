@@ -29,9 +29,14 @@ builds the transmission network model at the hour of the highest load, prints
 its summary, and writes the PYPOWER case and tables to the folder `peak`. See
 `wecc.model` for details.
 
-    wecc arras --month 7
+    wecc opf --year 2025 --month 8
 
-saves July 2018 as an Arras Energy project and prints its path. See `wecc.arras`
+runs an AC optimal power flow at the hour of highest load of the month, and prints
+the flow of the DC lines. See `wecc.model.optimize` for details.
+
+    wecc arras --year 2025 --month 8
+
+saves August 2025 as an Arras Energy project and prints its path. See `wecc.arras`
 for details.
 """
 
@@ -94,16 +99,21 @@ def main(argv:list[str]|None=None) -> int:
 
     build = commands.add_parser("build",parents=[common],
         help="build the transmission network model and write its files",
-        description="Build the WECC network model for an hour of 2018, print its summary, and write its files")
-    build.add_argument("-t","--time",help="UTC hour of 2018, e.g., '2018-07-02 20:00' (default is the peak hour)")
-    build.add_argument("-o","--output",default="wecc_2018",help="output folder (default %(default)s)")
+        description="Build the WECC network model for an hour, print its summary, and write its files")
+    build.add_argument("-t","--time",help="UTC hour, e.g., '2025-08-22 00:00' (default is the peak hour of August 2025)")
+    build.add_argument("-o","--output",default="wecc_model",help="output folder (default %(default)s)")
 
     arras = commands.add_parser("arras",parents=[common],
         help="save a month of the network model as an Arras Energy project",
-        description="Save a month of 2018 as an Arras Energy project for CVXOPF and QSTS, and print its path")
-    arras.add_argument("-m","--month",type=int,required=True,help="month of 2018, 1 to 12")
+        description="Save a month as an Arras Energy project for CVXOPF and QSTS, and print its path")
+    optimum = commands.add_parser("opf",parents=[common],
+        help="find the flow of the DC lines at the peak of a month",
+        description="Run an AC optimal power flow of the full network at the hour of highest load of a month")
+    for command in (arras,optimum):
+        command.add_argument("-y","--year",type=int,default=2025,help="year, 2019 or later (default %(default)s)")
+        command.add_argument("-m","--month",type=int,default=8,help="month, 1 to 12 (default %(default)s)")
     arras.add_argument("-r","--root",default="~/arras-projects",help="folder of the projects (default %(default)s)")
-    arras.add_argument("-n","--name",help="name of the project (default 'wecc_2018_MM')")
+    arras.add_argument("-n","--name",help="name of the project (default 'wecc_YYYY_MM')")
     arras.add_argument("-k","--kv",type=float,default=230,help="lowest voltage of the network in kV (default %(default)s)")
     arras.add_argument("--share",type=float,default=1/3,
         help="least share of an equivalent of lower-voltage lines: 0 for all, 2 for only those that join parts (default 1/3)")
@@ -147,10 +157,21 @@ def main(argv:list[str]|None=None) -> int:
                 model.write(args.output)
                 return 0
 
+            case "opf":
+
+                from wecc.model import assemble,optimize # pylint: disable=import-outside-toplevel
+                result = optimize(assemble(args.year,args.month))
+                print(f"time {result['time']}")
+                for name,flow in result["dc_MW"].items():
+                    print(f"{name} {flow:.0f} MW")
+                print(f"cost {result['cost']:.0f} $/h")
+                print(f"losses {result['losses_MW']:.0f} MW")
+                return 0
+
             case "arras":
 
                 from wecc.arras import save # pylint: disable=import-outside-toplevel
-                print(save(args.month,args.root,args.name,kv=args.kv,share=args.share,
+                print(save(args.year,args.month,args.root,args.name,kv=args.kv,share=args.share,
                     storage=args.storage,overwrite=args.overwrite))
                 return 0
 

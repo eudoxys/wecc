@@ -18,7 +18,8 @@ Update this file in the same PR that adds, moves, or deletes a file.
 - Add or refresh weather data: `wecc weather STATE YEAR [--refresh]` (`wecc/weather.py`)
 - Add or refresh county load data: `wecc loads STATE YEAR [--refresh]` (`wecc/loads.py`); estimate harmonics in `wecc/clusters.csv`, `wecc/clusters_harmonics.csv`
 - Change the network model: `wecc/model.py`, `wecc/network.py`; `eudoxys/east` for methods that both use; `wecc/_test/test_model.py`; `DESIGN.md` decisions
-- Change a DC line: `wecc/network.py` (`DC_LINES`), `wecc/model.py` (`add_dc_lines`)
+- Change a DC line: `wecc/network.py` (`DC_LINES`, `DC_TRANSFERS`), `wecc/model.py` (`add_dc_lines`, `optimize`), `wecc/opf.py`
+- Change the plants or loads of a month: `wecc/plants.py`, `wecc/demand.py`
 - Add a CLI option: `wecc/cli.py`, `wecc/__init__.py` Syntax section
 - Regenerate curated data: script named in the data table below; update that folder's `README.md`
 - Release: `pyproject.toml` version; see the eudoxys-package skill checklist
@@ -31,7 +32,9 @@ Update this file in the same PR that adds, moves, or deletes a file.
 | `wecc/cli.py` | CLI `main()` | entry point `wecc`; tested by `_test/test_cli.py`, `_test/test_weather.py`, `_test/test_loads.py`, `_test/test_model.py`, `_test/test_arras.py` |
 | `wecc/model.py` | `Model`: build, solve, summarize, write; plants, DC lines | tested by `_test/test_model.py` |
 | `wecc/network.py` | WECC part of the line catalog, unnamed substations, `DC_LINES` | uses `east.network`; tested by `_test/test_model.py` |
-| `wecc/demand.py` | hourly county loads of the model | slow on an empty cache; tested by `_test/test_model.py` |
+| `wecc/demand.py` | hourly county loads of a month, from 2018 profiles and Form 930 | slow on an empty cache; tested by `_test/test_model.py` |
+| `wecc/plants.py` | plants in service in a month, from EIA Form 860M | tested by `_test/test_model.py` |
+| `wecc/opf.py` | AC optimal power flow (IPOPT through CasADi) | tested by `_test/test_model.py` |
 | `wecc/arras.py` | Arras project of a month | uses `east.arras`; tested by `_test/test_arras.py` |
 | `wecc/README.md` | how the network model was made, and how it differs from `east` | copied into each project; packaged |
 | `wecc/weather.py` | add/refresh county weather files (`wecc weather STATE YEAR`) | tested by `_test/test_weather.py`; needs NSRDB credentials to download |

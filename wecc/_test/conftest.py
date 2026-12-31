@@ -19,8 +19,8 @@ except ImportError: # this package does not use the Eudoxys cache
 if Cache is not None and os.environ.get("WECC_CACHEDIR"):
     Cache.CACHEDIR = os.environ["WECC_CACHEDIR"]
 
-TIMES = pd.date_range("2018-01-01","2019-01-01",freq="h",inclusive="left",tz="UTC")
-"""Hours of 2018"""
+TIMES = pd.date_range("2025-08-01","2025-09-01",freq="h",inclusive="left",tz="UTC")
+"""Hours of August 2025"""
 
 def make_nodes(names,kind="substation"):
     """Node table with the given names"""
@@ -44,6 +44,6 @@ def fixture_parts():
         "Pmax_MW":[6000.0,3000.0,4000.0],"CAP_FACTOR":0.5,"bus":[1,3,2],"node":[1,3,2],"bus_how":"nearest",
         "bus_km":0.0,"LATITUDE":40.0,"LONGITUDE":-118.0,"fips":"06037"})
     shares = pd.DataFrame({"bus":[2,4],"fips":["06037","06071"],"share":1.0,"how":"in county","km":np.nan})
-    day = 1+np.cos(np.arange(len(TIMES))*2*np.pi/len(TIMES)) # highest on January 1, lowest in July
+    day = 1+np.cos(np.arange(len(TIMES))*2*np.pi/len(TIMES)) # highest in the first hour
     hourly = pd.DataFrame({"06037":2000+500*day,"06071":1000+250*day},index=TIMES)
     return {"nodes":buses,"buses":buses,"branches":branches,"generators":gens,"shares":shares,"hourly":hourly}
