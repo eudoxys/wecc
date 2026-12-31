@@ -1,8 +1,12 @@
 # third-party packages (unpinned unless a pin is needed)
+numpy>=2.0
 pandas
+pyarrow
 
 # sibling Eudoxys packages
 cache @ git+https://github.com/eudoxys/cache
+east @ git+https://github.com/eudoxys/east
+eia @ git+https://github.com/eudoxys/eia
 fips @ git+https://github.com/eudoxys/fips
 loads @ git+https://github.com/eudoxys/loads
 weather @ git+https://github.com/eudoxys/weather
