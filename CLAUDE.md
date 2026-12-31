@@ -6,7 +6,9 @@ file records only what is specific to this package.
 
 ## What this is
 
-One paragraph: purpose, Python version, maturity, main inputs/outputs.
+Hourly county weather and loads of the western states, checked in as data files,
+and a substation-level transmission model of the US part of WECC for a month from
+2019, by default August 2025 (Python 3.12, alpha). The model uses the methods of `eudoxys/east` and imports it.
 
 - Docs site: https://www.eudoxys.com/wecc (pdoc from docstrings)
 - Maintainer: David P. Chassin
@@ -19,17 +21,26 @@ One paragraph: purpose, Python version, maturity, main inputs/outputs.
 - `DESIGN.md`: agreed design, numbered decisions, and planned modules. Follow
   its decisions; ask before departing from one.
 
-Sibling Eudoxys dependencies and what each provides.
+Sibling Eudoxys dependencies: `east` (network reduction, dispatch, power flow,
+Arras projects), `cache` (catalog downloads), `fips` (county index and `SYSTEM`),
+`loads` (county load profiles), `weather` (NSRDB weather), `eia` (demand, plants,
+and generation).
 
 ## Core conventions
 
-Patterns every module follows (base classes, caching, argument names,
-column/field naming, units and sign conventions, index/time conventions,
-how missing data is handled).
+- Change a method that both models use in `east`, not here. `wecc` has only what
+  differs (see the table in `wecc/README.md`).
+- Bus and node numbers start at 1 and are positions in their table.
+- Power is in MW and MVAr; impedance is per unit on 100 MVA. Times are UTC,
+  hour-beginning.
+- `DC_TRANSFERS` holds results of `wecc opf`. Run it again when the network, plants,
+  loads, or costs change.
+- Values that are not in a catalog are module constants marked ASSUMPTION and
+  listed in `DESIGN.md`. Never present one as data.
 
 ## Style
 
-House style details that differ from defaults.
+No spaces after commas or around `=` and operators in code, as in the existing modules.
 
 ## Build, test, docs
 
@@ -40,16 +51,25 @@ pytest
 make docs
 ```
 
-What is slow, what needs network or credentials, what CI runs.
+The tests are synthetic and need no network. `wecc build` needs the network, takes
+about five minutes the first time, and needs an EIA API key, and NSRDB credentials
+if the data center loads are not in the cache.
 
 ## Known rough edges (don't "fix" silently; mention or ask)
 
-- ...
+- `wecc.demand` and `from wecc import demand` are the function. Use
+  `importlib.import_module("wecc.demand")` for the module.
+- `wecc.arras.Study` replaces `east.arras.YEAR` and a cost in `east.attach.COST` while
+  it runs, because `east` has a fixed year. It is not safe in threads.
+- `wecc.arras` changes names in the text that `east.arras` writes. A test checks
+  that no name of `east` is left.
+- The AC power flow needs the angles stored in the case as its starting point.
 
 ## Working rules
 
-- What must not be committed; which checked-in data is curated.
-- What to update when a public API changes (docstring example, README,
-  `DESIGN.md`).
+- Use a sparse checkout without `wecc/loads/` and `wecc/weather/` (18 GB). Don't
+  commit model output.
+- When a column, constant, or decision changes, update the docstrings,
+  `README.md`, `wecc/README.md`, and `DESIGN.md`.
 - Update `MANIFEST.md` when adding, moving, or deleting files.
-- The conventional small test case; avoid full rebuilds unprompted.
+- Avoid full rebuilds of the county data unprompted.

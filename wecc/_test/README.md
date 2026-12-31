@@ -50,5 +50,26 @@ in about 30 seconds:
 
 	pytest wecc/_test/test_loads.py
 
+test_model.py
+-------------
+
+Fast, self-contained checks of `wecc.network`, `wecc.demand`, `wecc.plants`,
+`wecc.model`, `wecc.opf`, `wecc build`, and `wecc opf`, on a made-up ring of the four substations at the ends of the DC
+lines: labels, unnamed substations, the mislabeled DC line, geothermal plants,
+plants in service, the balance of DC lines, the AC optimal power flow, the
+solution at the peak, the files written, and the loads (weekdays, fit to balancing
+authorities, bad readings, and cache). No network; runs in a few seconds:
+
+	pytest wecc/_test/test_model.py
+
+test_arras.py
+-------------
+
+Fast, self-contained checks of `wecc.arras` and `wecc arras`, on the same ring for
+four hours: the DC lines in the schedule, the names in both models, and existing
+projects. No network; runs in a few seconds:
+
+	pytest wecc/_test/test_arras.py
+
 Add a section like this one for each new `test_<name>.py`: what it checks, on
 which case, whether it is fast/synthetic or networked, and how to run it alone.

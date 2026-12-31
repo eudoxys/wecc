@@ -9,7 +9,7 @@ Update this file in the same PR that adds, moves, or deletes a file.
 1. `CLAUDE.md` — conventions and working rules
 2. `DESIGN.md` — agreed design, decisions, planned modules
 3. `wecc/__init__.py` — package docs and public API
-4. `wecc/<core>.py` — the core model
+4. `wecc/model.py` — the network model; `wecc/README.md` — how it differs from `east`
 
 ## Task index
 
@@ -17,6 +17,9 @@ Update this file in the same PR that adds, moves, or deletes a file.
 - Change an output column: module docstring example, `wecc/__init__.py` Data section, `README.md`, `DESIGN.md` columns table
 - Add or refresh weather data: `wecc weather STATE YEAR [--refresh]` (`wecc/weather.py`)
 - Add or refresh county load data: `wecc loads STATE YEAR [--refresh]` (`wecc/loads.py`); estimate harmonics in `wecc/clusters.csv`, `wecc/clusters_harmonics.csv`
+- Change the network model: `wecc/model.py`, `wecc/network.py`; `eudoxys/east` for methods that both use; `wecc/_test/test_model.py`; `DESIGN.md` decisions
+- Change a DC line: `wecc/network.py` (`DC_LINES`, `DC_TRANSFERS`), `wecc/model.py` (`add_dc_lines`, `optimize`), `wecc/opf.py`
+- Change the plants or loads of a month: `wecc/plants.py`, `wecc/demand.py`
 - Add a CLI option: `wecc/cli.py`, `wecc/__init__.py` Syntax section
 - Regenerate curated data: script named in the data table below; update that folder's `README.md`
 - Release: `pyproject.toml` version; see the eudoxys-package skill checklist
@@ -26,7 +29,14 @@ Update this file in the same PR that adds, moves, or deletes a file.
 | Path | Purpose | Notes |
 |---|---|---|
 | `wecc/__init__.py` | package docs, re-exports | pdoc landing page |
-| `wecc/cli.py` | CLI `main()` | entry point `wecc`; tested by `_test/test_cli.py`, `_test/test_weather.py`, `_test/test_loads.py` |
+| `wecc/cli.py` | CLI `main()` | entry point `wecc`; tested by `_test/test_cli.py`, `_test/test_weather.py`, `_test/test_loads.py`, `_test/test_model.py`, `_test/test_arras.py` |
+| `wecc/model.py` | `Model`: build, solve, summarize, write; plants, DC lines | tested by `_test/test_model.py` |
+| `wecc/network.py` | WECC part of the line catalog, unnamed substations, `DC_LINES` | uses `east.network`; tested by `_test/test_model.py` |
+| `wecc/demand.py` | hourly county loads of a month, from 2018 profiles and Form 930 | slow on an empty cache; tested by `_test/test_model.py` |
+| `wecc/plants.py` | plants in service in a month, from EIA Form 860M | tested by `_test/test_model.py` |
+| `wecc/opf.py` | AC optimal power flow (IPOPT through CasADi) | tested by `_test/test_model.py` |
+| `wecc/arras.py` | Arras project of a month | uses `east.arras`; tested by `_test/test_arras.py` |
+| `wecc/README.md` | how the network model was made, and how it differs from `east` | copied into each project; packaged |
 | `wecc/weather.py` | add/refresh county weather files (`wecc weather STATE YEAR`) | tested by `_test/test_weather.py`; needs NSRDB credentials to download |
 | `wecc/loads.py` | add/refresh county load files (`wecc loads STATE YEAR`) via the `loads` package | tested by `_test/test_loads.py`; needs NSRDB credentials to build; reads `clusters.csv`, `clusters_harmonics.csv` |
 | `wecc/clusters_harmonics.csv` | TSGAM `[yearly,weekly,daily]` harmonics of each cluster medoid | curated; MAPE rows of `loads/_explore/explore_estimator_clusters.csv` (eudoxys/loads `4d31711`) |
@@ -38,9 +48,9 @@ Add a row for each new module, naming the test that covers it.
 | Path | Purpose | Notes |
 |---|---|---|
 | `wecc/_test/README.md` | how to run tests | |
-| `wecc/_test/conftest.py` | cache location from env | |
+| `wecc/_test/conftest.py` | cache location from env, small made-up network | |
 | `wecc/_test/test_*.py` | tests | fast unless marked `network` |
-| `wecc/_validate/README.md` | validation question, inputs, procedure, results | slow; run by hand |
+| `wecc/_validate/README.md` | checks made on the full network model, results | run by hand |
 
 ## WECC estimate scripts
 
